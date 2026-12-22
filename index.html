@@ -4330,7 +4330,7 @@ html[data-theme="dark"] .hr-zone-row{background:var(--bento-cream-2)!important;}
         </div>
       </section>
 
-      <div class="card" id="aiConfigCard" hidden>
+      <div class="card" id="aiConfigCard">
         <div class="section-head">
           <div>
             <h2 class="section-title">AI 模型</h2>
@@ -4339,7 +4339,7 @@ html[data-theme="dark"] .hr-zone-row{background:var(--bento-cream-2)!important;}
         </div>
         <div class="form-error" id="aiConfigError" role="alert" hidden></div>
         <div class="form-field">
-          <label for="aiBaseUrl"><span>API 地址</span><span class="field-unit">OpenAI 兼容</span></label>
+          <label for="aiBaseUrl"><span>本地代理地址</span><span class="field-unit">OpenAI 兼容</span></label>
           <input type="url" id="aiBaseUrl" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://api.deepseek.com/v1">
         </div>
         <div class="form-field">
@@ -4348,7 +4348,8 @@ html[data-theme="dark"] .hr-zone-row{background:var(--bento-cream-2)!important;}
         </div>
         <div class="form-field">
           <label for="aiApiKey"><span>API Key</span><span class="field-unit" id="aiKeyStatus">仅保存在本机后端</span></label>
-          <input type="password" id="aiApiKey" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="sk-...">
+          <input type="password" id="aiApiKey" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="sk-..." aria-describedby="aiKeyHint">
+          <p class="note-line" id="aiKeyHint">密钥建议填写在本地代理脚本中，不建议直接填在网页。</p>
         </div>
         <p class="note-line" id="aiConfigStatus">—</p>
         <button type="button" class="btn btn-primary btn-block" id="aiSaveConfigBtn">保存 AI 配置</button>
@@ -9548,32 +9549,26 @@ let aiConfigFormFilled = false;
 let aiAnalysisBusy = false;
 let aiPlanBusy = false;
 let aiConfigSaving = false;
+let aiOptionalNotice = false;
 
 const AI_ANALYSIS_SYSTEM_PROMPT = '你是一名专业、循证的耐力跑步教练。只能依据用户提供的跑步数据、训练负荷、心率、配速、跑量和目标进行分析，不要编造未提供的数据。请用中文输出，按「状态判断」「主要问题」「未来 7 天训练建议」「注意事项」四个小节回答；建议要具体到强度、距离或时间。不要把训练建议说成医疗诊断；如果出现胸痛、晕厥、持续心悸等异常，请明确建议停止运动并咨询医生。';
 const AI_PLAN_SYSTEM_PROMPT = '你是一名专业跑步教练和训练计划设计师。请严格根据用户数据和限制生成训练课程。只输出一个合法 JSON 对象，不要 Markdown 代码块，不要解释文字，不要省略字段。训练安排必须循序渐进并从实际跑量出发，不能编造数据。';
+const AI_OPTIONAL_NOTICE = 'AI教练未启用。本功能依赖本地代理中转服务，浏览器跨域限制无法直接调用大模型API。跑步记录、数据分析、导入导出等全部其他功能不受影响。如需使用AI，请启动本地Node代理并填写代理地址。';
 
-function showCoachError(message) {
+function showCoachError() {
+  // AI 不可用时不再显示红色报错；改为在教练页显示静态提示。
   const box = $('coachAiError');
   if (!box) return;
-  if (!message) {
-    box.hidden = true;
-    box.textContent = '';
-    return;
-  }
-  box.textContent = String(message);
-  box.hidden = false;
+  box.hidden = true;
+  box.textContent = '';
 }
 
-function showAiConfigError(message) {
+function showAiConfigError() {
+  // AI 配置错误改用中性状态文字展示，不再使用红色拦截框。
   const box = $('aiConfigError');
   if (!box) return;
-  if (!message) {
-    box.hidden = true;
-    box.textContent = '';
-    return;
-  }
-  box.textContent = String(message);
-  box.hidden = false;
+  box.hidden = true;
+  box.textContent = '';
 }
 
 async function aiFetchJson(path, options) {
@@ -9581,8 +9576,9 @@ async function aiFetchJson(path, options) {
   try {
     response = await fetch(path, Object.assign({ cache: 'no-store' }, options || {}));
   } catch (err) {
-    const error = new Error('无法连接本地服务，请确认手机上的本地服务正在运行。');
+    const error = new Error('AI 本地代理未连接。');
     error.network = true;
+    error.optional = true;
     throw error;
   }
   let data = null;
@@ -9595,6 +9591,7 @@ async function aiFetchJson(path, options) {
     const message = (data && (data.message || data.error)) || `本地服务返回异常（HTTP ${response.status}）。`;
     const error = new Error(message);
     error.status = response.status;
+    error.optional = true;
     if (response.status === 404) error.apiMissing = true;
     throw error;
   }
@@ -9621,8 +9618,8 @@ function fillAiConfigForm(force) {
 function updateAiSettingsUi() {
   const card = $('aiConfigCard');
   if (!card) return;
-  card.hidden = !aiApiAvailable;
-  if (!aiApiAvailable) return;
+  // AI 是可选功能：即使本地代理未连接，也保留配置输入（代理地址、模型、API Key）。
+  card.hidden = false;
   fillAiConfigForm(false);
   const status = $('aiConfigStatus');
   const keyStatus = $('aiKeyStatus');
@@ -9632,14 +9629,18 @@ function updateAiSettingsUi() {
     else keyStatus.textContent = aiState.isLocal ? '本机模型可留空' : '尚未填写';
   }
   if (status) {
-    if (!aiState) {
-      status.textContent = '尚未读取 AI 配置。';
+    if (!aiStatusLoaded) {
+      status.textContent = '正在检查本地代理服务…';
+    } else if (!aiState) {
+      status.textContent = aiApiAvailable
+        ? '尚未读取 AI 配置。'
+        : '本地代理服务未连接；可先填写本地代理地址，启动代理后再保存。';
     } else if (aiState.ready) {
       status.textContent = `已就绪：${aiState.model} · ${aiState.baseUrl}${aiState.hasKey ? ' · API Key 已保存在本机后端' : ' · 本机模型'}`;
     } else if (aiState.configured) {
-      status.textContent = '已保存 API 地址和模型，但远程服务缺少 API Key。';
+      status.textContent = '已保存本地代理地址和模型，但远程服务缺少 API Key。';
     } else {
-      status.textContent = '尚未配置。推荐 DeepSeek：API 地址 https://api.deepseek.com/v1，模型 deepseek-chat；也支持 Ollama 等 OpenAI 兼容接口。';
+      status.textContent = '尚未配置。请填写本地代理地址与模型名（OpenAI 兼容接口）；也支持 Ollama 等本地服务。';
     }
   }
 }
@@ -9663,18 +9664,16 @@ function updateAiCoachUi() {
   if (localPlanBtn) localPlanBtn.disabled = aiPlanBusy;
   if (copyBtn) copyBtn.disabled = aiAnalysisBusy;
   if (hint) {
-    if (!isInstallableOrigin()) {
-      hint.textContent = 'AI 模型需要通过本机地址（127.0.0.1 或 localhost）打开页面；当前仍可使用本地算法分析。';
+    if (aiOptionalNotice || !isInstallableOrigin() || (aiStatusLoaded && !aiApiAvailable)) {
+      hint.textContent = AI_OPTIONAL_NOTICE;
     } else if (!aiStatusLoaded) {
-      hint.textContent = '正在检查 AI 模型配置…';
-    } else if (!aiApiAvailable) {
-      hint.textContent = '本机 AI 服务暂不可用；当前使用本地算法。请确认 pwa-server.py 正在运行。';
+      hint.textContent = '正在检查本地 AI 代理…';
     } else if (!aiState) {
-      hint.textContent = '尚未读取 AI 配置；当前使用本地算法。';
+      hint.textContent = AI_OPTIONAL_NOTICE;
     } else if (aiState.ready) {
       hint.textContent = `AI 模型已就绪：${aiState.model} · ${aiState.baseUrl}${aiState.hasKey ? '（API Key 已保存在本机后端）' : '（本机模型）'}`;
     } else if (aiState.configured) {
-      hint.textContent = '已保存 AI 模型地址，但缺少 API Key；请到设置补全。';
+      hint.textContent = '已保存本地代理地址和模型，但缺少 API Key；请到设置补全，或在本地代理脚本中配置密钥。';
     } else {
       hint.textContent = '尚未配置 AI 模型；当前使用本地算法分析和课程生成。AI 深度分析/定制课程需在设置中配置模型。';
     }
@@ -9686,8 +9685,10 @@ async function loadAiStatus() {
     aiApiAvailable = false;
     aiStatusLoaded = true;
     aiState = null;
-    updateAiCoachUi();
+    aiOptionalNotice = true;
+    aiConfigFormFilled = false;
     updateAiSettingsUi();
+    updateAiCoachUi();
     return null;
   }
   try {
@@ -9695,14 +9696,17 @@ async function loadAiStatus() {
     aiApiAvailable = true;
     aiStatusLoaded = true;
     aiState = data;
+    aiOptionalNotice = false;
     aiConfigFormFilled = false;
     updateAiSettingsUi();
     updateAiCoachUi();
     return data;
   } catch (err) {
     aiStatusLoaded = true;
-    aiApiAvailable = !err.apiMissing;
+    aiApiAvailable = false;
     aiState = null;
+    aiOptionalNotice = true;
+    aiConfigFormFilled = false;
     updateAiSettingsUi();
     updateAiCoachUi();
     return null;
@@ -9724,7 +9728,7 @@ function updateCourseHint() {
     parts.push('尚无训练数据，将按目标生成起始课程');
   }
   if (vdotInfo) parts.push(`VDOT ${vdotInfo.vdot}`);
-  parts.push(aiState && aiState.ready ? 'AI 定制课程可用' : 'AI 定制需在设置中配置模型');
+  parts.push(aiOptionalNotice || !aiApiAvailable ? 'AI 定制课程未启用' : (aiState && aiState.ready ? 'AI 定制课程可用' : 'AI 定制需在设置中配置模型'));
   hint.textContent = parts.join(' · ');
 }
 
@@ -9752,25 +9756,28 @@ function renderAiReport() {
 
 async function ensureAiReady() {
   if (!isInstallableOrigin()) {
-    showCoachError('AI 模型需要通过本机服务地址打开；当前只能使用本地算法。');
-    showToast('请通过 127.0.0.1 或 localhost 打开', 'info', 2800);
+    aiApiAvailable = false;
+    aiStatusLoaded = true;
+    aiState = null;
+    aiOptionalNotice = true;
+    updateAiSettingsUi();
+    updateAiCoachUi();
     return false;
   }
   if (!aiStatusLoaded) await loadAiStatus();
+  else if (!aiApiAvailable) await loadAiStatus();
   if (!aiApiAvailable) {
-    showCoachError('AI 本地服务暂不可用，请确认 pwa-server.py 正在运行。');
-    showToast('AI 服务暂不可用', 'error', 2800);
+    aiOptionalNotice = true;
+    updateAiCoachUi();
     return false;
   }
   if (!aiState || !aiState.ready) {
-    showCoachError('请先在设置中配置 AI 模型（OpenAI 兼容地址、模型名称和 API Key）。');
-    showToast('请先配置 AI 模型', 'info', 2800);
-    openAiSettings();
+    aiOptionalNotice = false;
+    updateAiCoachUi();
     return false;
   }
   return true;
 }
-
 function openAiSettings() {
   setActiveTab('settings');
   const card = $('aiConfigCard');
@@ -9807,6 +9814,7 @@ async function generateAiAnalysis() {
         maxTokens: 1800
       })
     });
+    aiOptionalNotice = false;
     store.aiReport = {
       text: data.text,
       generatedAt: new Date().toISOString(),
@@ -9822,9 +9830,9 @@ async function generateAiAnalysis() {
       }, 80);
     }
   } catch (err) {
-    showCoachError(err.message || 'AI 分析失败，请稍后重试。');
-    showToast(err.message || 'AI 分析失败', 'error', 3200);
-    if (err.status === 401) await loadAiStatus();
+    aiOptionalNotice = true;
+    showCoachError('');
+    updateAiCoachUi();
   } finally {
     aiAnalysisBusy = false;
     updateAiCoachUi();
@@ -9996,8 +10004,8 @@ async function generateAiPlan() {
   if (aiPlanBusy) return;
   const input = prepareCourseInputs();
   if (!input) return;
-  if (store.plan && !window.confirm('生成新课程会替换当前课程，继续吗？')) return;
   if (!(await ensureAiReady())) return;
+  if (store.plan && !window.confirm('生成新课程会替换当前课程，继续吗？')) return;
   aiPlanBusy = true;
   setCourseError('');
   showCoachError('');
@@ -10015,6 +10023,7 @@ async function generateAiPlan() {
         maxTokens: 2600
       })
     });
+    aiOptionalNotice = false;
     const object = extractJsonObject(data.text);
     const result = object ? buildPlanFromAiObject(object, input) : { error: 'AI 没有返回可解析的课程 JSON，请重试。' };
     if (result.error) {
@@ -10033,9 +10042,10 @@ async function generateAiPlan() {
       }, 80);
     }
   } catch (err) {
-    setCourseError(err.message || 'AI 课程生成失败，请稍后重试。');
-    showToast(err.message || 'AI 课程生成失败', 'error', 3600);
-    if (err.status === 401) await loadAiStatus();
+    aiOptionalNotice = true;
+    setCourseError('');
+    showCoachError('');
+    updateAiCoachUi();
   } finally {
     aiPlanBusy = false;
     updateAiCoachUi();
@@ -10051,7 +10061,9 @@ async function saveAiConfigFromForm() {
   const model = modelEl ? modelEl.value.trim() : '';
   const apiKey = keyEl ? keyEl.value.trim() : '';
   if (!baseUrl || !model) {
-    showAiConfigError('API 地址和模型名称都不能为空。');
+    showAiConfigError('');
+    const status = $('aiConfigStatus');
+    if (status) status.textContent = '请填写本地代理地址和模型名称。';
     return;
   }
   aiConfigSaving = true;
@@ -10070,14 +10082,23 @@ async function saveAiConfigFromForm() {
     aiState = data;
     aiApiAvailable = true;
     aiStatusLoaded = true;
+    aiOptionalNotice = false;
     aiConfigFormFilled = false;
     if (keyEl) keyEl.value = '';
     updateAiSettingsUi();
     updateAiCoachUi();
     showToast('AI 配置已保存', 'success', 2500);
   } catch (err) {
-    showAiConfigError(err.message || '保存 AI 配置失败，请稍后重试。');
-    showToast(err.message || '保存 AI 配置失败', 'error', 3200);
+    aiOptionalNotice = true;
+    showAiConfigError('');
+    if (err && (err.network || err.apiMissing)) {
+      aiApiAvailable = false;
+      aiState = null;
+      aiStatusLoaded = true;
+    }
+    const status = $('aiConfigStatus');
+    if (status) status.textContent = `未保存：${(err && err.message) || '本地代理服务暂不可用。'}`;
+    updateAiCoachUi();
   } finally {
     aiConfigSaving = false;
     if (button) {
