@@ -4,6 +4,14 @@
 
 ![type](https://img.shields.io/badge/single--file-HTML-blue) ![deps](https://img.shields.io/badge/dependencies-0-green) ![data](https://img.shields.io/badge/data-localStorage%20only-lightgrey)
 
+<p align="center">
+  <img src="docs/01-记录.png" width="250" alt="记录页">
+  <img src="docs/04-负荷.png" width="250" alt="训练负荷 CTL/ATL/TSB">
+  <img src="docs/02-分析.png" width="250" alt="分析与能力测算">
+</p>
+
+<p align="center"><sub>截图使用虚构演示数据（<code>docs/</code> 内），不含任何真实用户记录。</sub></p>
+
 ## 它能做什么
 
 - **记录**：日期、距离、时长、平均心率、步频、RPE、训练类型（轻松/节奏/间歇/长距离/比赛），并可按需补充 17 项高阶跑步数据（最大心率、VO2max、爬升、功率、最大速度、步幅、触地时间、左右平衡、垂直振幅、垂直比、呼吸频率、训练效果、无氧效果、温度等）。
